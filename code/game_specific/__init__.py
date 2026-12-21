@@ -16,6 +16,10 @@ GAME = Game(
     game_id="SuperMarioAllStars-Snes",
     frame_rate=generator.FRAME_RATE,
     vocabulary=VOCABULARY,
+    families={"SceneryOnScreen": {
+        "Description": "The first frame a landmark comes into view.",
+        "Qualifiers": ("landmark",),
+    }},
     buttons=generator.BUTTON_ACTIONS,
     type_descriptions=TYPE_DESCRIPTIONS,
     generate=generator.generate,
@@ -25,8 +29,10 @@ GAME = Game(
     form_states=frozenset({"PlayerState/Small", "PlayerState/Super",
                            "PlayerState/Fire"}),
     form_var="player_status",
-    state_timers=(("star_timer", "PlayerState/Star"),
-                  ("injury_timer", "PlayerState/HitRecovery")),
+    # HitRecovery and LifeGained are checked in validation.py: this port also runs the
+    # injury timer in a pipe, and gives lives from a coin tally the savestates carry.
+    state_timers=(("star_timer", "PlayerState/Star"),),
+    lives_var=None,
     coin_var="player_coins",
     check_repetition=validation.check_repetition,
     reference=docs.REFERENCE,
