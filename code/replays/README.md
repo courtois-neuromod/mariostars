@@ -3,7 +3,8 @@
 Replays every `.bk2` of the dataset in the emulator and writes, next to it in
 `sub-*/ses-*/gamelogs/`, its frame-by-frame game variables, a video, low-level features
 and a summary. The pipeline is `videogames_utils.replays`, shared by the CNeuroMod
-videogame datasets; what is specific to Super Mario All-Stars: Super Mario Bros. (SNES) lives in `code/game_specific/`.
+videogame datasets; what is specific to Super Mario All-Stars: Super Mario Bros. (SNES)
+lives in `code/game_specific/`.
 
 ## Installation
 
@@ -65,25 +66,47 @@ Common to the CNeuroMod videogame datasets:
 | `Subject`, `Session`, `Run` | BIDS labels, e.g. `sub-01`, `ses-002`, `run-01`. |
 | `Level` | The `level-` entity of the `.bk2`. |
 | `Bk2File` | The `.bk2`, relative to the dataset root. |
-| `IndexInRun` | Position among the run's repetitions that have a `.bk2`, from 0. |
-| `IndexGlobal`, `IndexLevel` | Position among the subject's repetitions, overall and at this level, in the order they were played, from 0. |
+| `IndexInRun` | Position among the run's repetitions, from 0. A repetition without a `.bk2` is counted, so numbers can be skipped. |
+| `IndexGlobal`, `IndexLevel` | Position among the subject's repetitions, overall and at this level, in the order they were played, from 0. Repetitions without a `.bk2` and those of removed runs (`code/removed_repetitions.tsv`) are counted. |
 | `Phase` | The protocol phase: always `practice`. |
-| `Outcome` | How the repetition ended: `cleared`, `failed/killed`, `failed/fall`, `failed/timeout`, `incomplete/warp`, `incomplete/interrupted`. |
+| `Outcome` | How the repetition ended: `cleared` (the level was finished, or left through a warp zone), `failed` (the last life was lost) or `interrupted` (the recording stops in the middle of play; once in this dataset). The cause of a failure is the last `PlayerDied/*` event. |
 | `Duration`, `FrameCount` | Length of the replay, in seconds and in frames. |
 
 Specific to Super Mario All-Stars: Super Mario Bros. (SNES):
 
 | Field | Meaning |
 |---|---|
-| `ScoreGained` | `score` at the last frame minus the first. |
-| `LivesLost` | `lives` at the first frame minus the last. |
-| `HitsTaken` | `PlayerDamaged` + `PlayerDied/Enemy` events: hits that cost a power-up or a life. Falls and timeouts are not hits. |
-| `EnemiesDefeated` | Transitions of `sprite_state_*` into a kill state. |
-| `CoinsCollected` | `coins` at the last frame minus the first. |
-| `PowerupsCollected` | Power-up animations of the game engine (`player_action_state`). |
+| `ScoreGained` | Points gained: `score` at the last frame minus the first. |
+| `LivesLost` | Lives lost during the repetition: the number of times `lives` decreases. An extra life does not cancel a death. It is the number of `PlayerDied/*` events, except in one repetition, which has one more event than lives lost: the run ended during a fall, before the game took the life (sub-05 ses-003 w8l2 rep-002). |
+| `HitsTaken` | `PlayerDamaged/*` + `PlayerDied/Enemy/*` (including legacy unsuffixed rows), hits that cost a power-up or a life. Falls and timeouts are not hits. |
+| `EnemiesDefeated` | `EnemyDefeated/*` events: enemies defeated, whatever the method. |
+| `EnemiesStomped` | `EnemyDefeated/Stomp/*` + `EnemyHit/*` events: stomps on an enemy, whether they defeat it or leave it in play (a Koopa into its shell, a moving shell stopped, wings removed). |
+| `CoinsCollected` | `ItemCollected/Coin` events. |
+| `PowerupsCollected` | `ItemCollected/Mushroom`, `ItemCollected/FireFlower` and `ItemCollected/Star`. A 1-Up has its own pickup event and is excluded from this total. |
 | `StarsCollected` | Times `star_timer` goes from 0 to non-zero. |
-| `BricksSmashed` | `BlockSmashed` events: a brick broken from below while airborne. |
-| `DistanceTraveled` | Horizontal scroll covered, up to the flagpole when the level is cleared, in pixels. |
+| `BricksSmashed` | `BlockSmashed` events. |
+| `DistanceTraveled` | How far into the level the player got, in pixels: the farthest position of the screen's left edge, from its position on the first frame, up to the flagpole when the level is cleared. After a death the level restarts further back, so this is not where the repetition ended. |
 | `AverageSpeed` | `DistanceTraveled` over the time up to the flagpole (or the whole replay), in pixels per second. |
 | `FinalTimer` | The level timer at the flagpole, or at the last frame. |
-| `FinalForm` | The player's form at the last frame (`player_status`). |
+| `FinalForm` | The player's form at the end of the repetition: `small`, `super` or `fire`, from the last `PlayerState/Small`, `Super` or `Fire` row. (`player_status` is reset on a death and while the player drops into a pit.) |
+
+`DistanceTraveled` and `AverageSpeed` are not defined as in the mario dataset, and their
+values cannot be compared across the two datasets for a cleared level:
+
+- Here `DistanceTraveled` stops on the frame the flagpole is grabbed. In mario it is read
+  over the whole repetition, the walk from the flagpole to the castle included.
+- Here `AverageSpeed` is that distance over the time up to the flagpole (the whole replay
+  when the level is not cleared), rounded to 2 decimals. In mario it is the distance over
+  the whole replay (`Duration`), not rounded.
+
+## Refreshing contact annotations
+
+Use the matching stimuli revision. Its game data.json must include `hit_enemy_0`,
+`hit_misc_0`, `hit_misc_state_0` and `hit_box_0`. Old variables files keep the
+legacy hit labels. From the dataset root, refresh both the variables and summaries
+before generating annotations. The videos can be reused.
+
+```bash
+python code/replays/generate_replays.py --outputs variables summary --force
+python code/annotations/generate_annotations.py -d . --overwrite --validate
+```

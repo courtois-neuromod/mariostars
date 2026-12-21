@@ -1,0 +1,26 @@
+# Coin tally carried by the savestate of each level (`player_coins` on the first frame of a
+# repetition) and the number of coins that brings the tally to 100, where the game gives an
+# extra life. The counter on screen (`coins`) starts at 0 in every savestate.
+level	tally	coins_to_extra_life
+w1l1	0	100
+w1l2	0	100
+w1l3	12	88
+w2l1	18	82
+w2l3	31	69
+w3l1	48	52
+w3l2	49	51
+w3l3	56	44
+w4l1	91	9
+w4l2	99	1
+w4l3	12	88
+w5l1	83	17
+w5l2	83	17
+w5l3	92	8
+w6l1	2	98
+w6l2	5	95
+w6l3	4	96
+w7l1	21	79
+w7l3	28	72
+w8l1	10	90
+w8l2	10	90
+w8l3	10	90

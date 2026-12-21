@@ -1,7 +1,9 @@
 """The Super Mario All-Stars parts of the replay pipeline (:mod:`videogames_utils.replays`): the
 game's own ``_summary.json`` fields and the protocol phase.
 
-The counting functions are those of the former ``code/replays/generate_replays.py``.
+The counts of ``SUMMARY_COUNTS`` are numbers of rows of the repetition's events, so the
+summary and the events cannot disagree on them. ``LivesLost`` is read from the life counter
+and ``StarsCollected`` from the star timer.
 """
 
 from __future__ import annotations
@@ -24,113 +26,20 @@ def _find_flag_frame(repetition_variables):
     return None
 
 
-def _calculate_distance_traveled(repetition_variables):
-    """Calculate total X distance traveled using scroll positions.
-    
-    Distance is calculated up to flag hit (if cleared) to avoid
-    including the finish animation movement.
-    """
-    try:
-        # Find the effective end frame (flag hit or last frame)
-        flag_frame = _find_flag_frame(repetition_variables)
-        end_idx = flag_frame if flag_frame is not None else -1
-        
-        # Use scroll_x_high and scroll_x_low if available
-        if "scroll_x_high" in repetition_variables and "scroll_x_low" in repetition_variables:
-            start_x = (repetition_variables["scroll_x_low"][0] +
-                       (256 * repetition_variables["scroll_x_high"][0]))
-            end_x = (repetition_variables["scroll_x_low"][end_idx] +
-                     (256 * repetition_variables["scroll_x_high"][end_idx]))
-            return end_x - start_x
-        # Fallback to player position if scroll not available
-        elif "player_x_low" in repetition_variables and "player_x_high" in repetition_variables:
-            start_x = (repetition_variables["player_x_low"][0] +
-                       (256 * repetition_variables["player_x_high"][0]))
-            end_x = (repetition_variables["player_x_low"][end_idx] +
-                     (256 * repetition_variables["player_x_high"][end_idx]))
-            return end_x - start_x
-    except (KeyError, IndexError):
-        pass
-    return None
+def distance_traveled(repvars):
+    """How far into the level the player got, in pixels: the farthest position of the
+    screen's left edge, from where it was on the first frame, up to the flagpole when the
+    level is cleared (the walk to the castle is not the player's). After a death the level
+    restarts further back, so this is not where the repetition ended.
 
-
-def _count_kills_via_sprite_state(repetition_variables):
-    """
-    Count kills using sprite_state_* transitions.
-    
-    Kill states in Mario Stars:
-    - State transition TO 4: stomp (jumped on enemy)
-    - State transition TO 34: impact (shell, fireball, or star mode kill)
-    """
-    kill_count = 0
-    n_frames = None
-    
-    # Determine frame count from any available variable
-    for key in repetition_variables:
-        if isinstance(repetition_variables[key], list) and len(repetition_variables[key]) > 0:
-            n_frames = len(repetition_variables[key])
-            break
-    
-    if n_frames is None or n_frames < 2:
+    The mario dataset reads the whole repetition: see ``code/replays/README.md``."""
+    if "scroll_x_high" not in repvars or "scroll_x_low" not in repvars:
         return None
-    
-    # Check all 8 sprite slots
-    slots_found = 0
-    for slot_idx in range(8):
-        sprite_state_var = f"sprite_state_{slot_idx}"
-        if sprite_state_var not in repetition_variables:
-            continue
-        
-        slots_found += 1
-        sprite_states = repetition_variables[sprite_state_var]
-        
-        for frame_idx in range(1, len(sprite_states)):
-            prev_val = sprite_states[frame_idx - 1]
-            curr_val = sprite_states[frame_idx]
-            
-            # Detect transition TO kill states
-            if prev_val != 4 and curr_val == 4:  # Stomp
-                kill_count += 1
-            elif prev_val != 34 and curr_val == 34:  # Impact
-                kill_count += 1
-    
-    return kill_count if slots_found > 0 else None
-
-
-def count_kills(repetition_variables):
-    """Count total enemies killed during replay."""
-    return _count_kills_via_sprite_state(repetition_variables)
-
-
-def count_powerups_collected(repetition_variables):
-    """
-    Count powerups collected using player_action_state transitions.
-    
-    Powerup collection states in Mario Stars:
-    - Transition 8 → 9: Mushroom (small to big)
-    - Transition 8 → 12: Fire Flower (big to fire)
-    """
-    try:
-        if "player_action_state" not in repetition_variables:
-            return None
-        
-        states = repetition_variables["player_action_state"]
-        powerup_count = 0
-        
-        for idx in range(1, len(states)):
-            prev_state = states[idx - 1]
-            curr_state = states[idx]
-            
-            # Mushroom collection (state 8 -> 9)
-            if prev_state == 8 and curr_state == 9:
-                powerup_count += 1
-            # Fire flower collection (state 8 -> 12)
-            elif prev_state == 8 and curr_state == 12:
-                powerup_count += 1
-        
-        return powerup_count
-    except (KeyError, IndexError):
-        return None
+    flag_frame = _find_flag_frame(repvars)
+    stop = len(repvars["scroll_x_low"]) if flag_frame is None else flag_frame + 1
+    scroll = [256 * page + x for page, x in
+              zip(repvars["scroll_x_high"][:stop], repvars["scroll_x_low"][:stop])]
+    return max(scroll) - scroll[0] if scroll else None
 
 
 def count_star_power_activations(repetition_variables):
@@ -214,38 +123,65 @@ def _get_final_timer(repetition_variables):
         return None
 
 
-def _get_final_powerup_state(repetition_variables):
-    """
-    Get the final powerup state as a human-readable string.
-    
-    player_status values:
-    0 = Small, 1 = Big, 2 = Fire
-
-    Uses player_status rather than player_powerup, whose shipped SNES address holds
-    unrelated bytes (see videogames_utils.events.generators.smb1).
-    """
-    try:
-        powerup = _safe_get_last(repetition_variables, "player_status")
-        if powerup is not None:
-            powerup_names = {0: "small", 1: "big", 2: "fire"}
-            return powerup_names.get(powerup, f"unknown_{powerup}")
-    except:
-        pass
-    return None
-
-def _count(events, *trial_types) -> int:
-    """Rows of the repetition's events with one of ``trial_types``."""
-    return int(events["trial_type"].isin(trial_types).sum()) if len(events) else 0
+#: The form rows, and the value of ``FinalForm`` for each.
+FORM_ROWS = {"PlayerState/Small": "small", "PlayerState/Super": "super",
+             "PlayerState/Fire": "fire"}
 
 
-def hits_taken(events) -> int:
-    """Hits that cost a power-up or a life. A fall or a timeout is not a hit."""
-    return _count(events, "PlayerDamaged", "PlayerDied/Enemy")
+def final_form(events):
+    """The player's form at the end of the repetition: the last of its form rows
+    (``PlayerState/Small``, ``Super`` or ``Fire``).
+
+    ``player_status`` on the last frame is not the form the player ended with: the game
+    resets it to 0 while a Super or Fire Mario drops into a pit, and on a death. The form
+    rows end where the player leaves the picture or dies."""
+    if not len(events):
+        return None
+    rows = events[events["trial_type"].astype(str).isin(tuple(FORM_ROWS))]
+    if not len(rows):
+        return None
+    last = rows.loc[rows["frame_start"].astype(int).idxmax(), "trial_type"]
+    return FORM_ROWS[str(last)]
 
 
-def bricks_smashed(events) -> int:
-    """Bricks broken, as in the events (``BlockSmashed``)."""
-    return _count(events, "BlockSmashed")
+#: Count field of the summary -> the rows it counts (a name ending with ``/`` is a family),
+#: in the order the fields are written. ``validation.py`` checks each count against the
+#: rows of the events file.
+SUMMARY_COUNTS = {
+    # Hits that cost a power-up or a life. A fall or a timeout is not a hit.
+    "HitsTaken": ("PlayerDamaged", "PlayerDied/Enemy",
+                  "PlayerDamaged/", "PlayerDied/Enemy/"),
+    # Enemies defeated, whatever the method.
+    "EnemiesDefeated": ("EnemyDefeated/",),
+    # Stomps on an enemy: those that defeat it and those that leave it in play (a Koopa or
+    # a Buzzy Beetle into its shell, a moving shell stopped, the wings of a Koopa removed).
+    "EnemiesStomped": ("EnemyDefeated/Stomp/", "EnemyHit/"),
+    # Coins collected.
+    "CoinsCollected": ("ItemCollected/Coin",),
+    # Mushrooms, fire flowers and stars. A 1-Up grants a life and is counted separately.
+    "PowerupsCollected": ("ItemCollected/Mushroom", "ItemCollected/FireFlower",
+                          "ItemCollected/Star", "ItemCollected/Powerup"),
+    "BricksSmashed": ("BlockSmashed",),
+}
+
+
+def count_rows(events, *prefixes) -> int:
+    """Rows of the repetition's events whose type is, or starts with, one of ``prefixes``
+    (a prefix ends with ``/``)."""
+    if not len(events):
+        return 0
+    types = events["trial_type"].astype(str)
+    exact = tuple(p for p in prefixes if not p.endswith("/"))
+    families = tuple(p for p in prefixes if p.endswith("/"))
+    return int((types.isin(exact) | (types.str.startswith(families) if families else False)).sum())
+
+
+def lives_lost(lives) -> int:
+    """Lives lost during the repetition: the decrements of the life counter. A 1-up does
+    not cancel a death. Each ``PlayerDied/*`` event is followed by one decrement, unless
+    the recording stops before the game takes the life (one repetition, which ends during
+    a fall)."""
+    return sum(1 for before, after in zip(lives, lives[1:]) if after < before)
 
 
 def summary(repvars: dict, events) -> dict:
@@ -254,31 +190,26 @@ def summary(repvars: dict, events) -> dict:
         duration = len(repvars["score"]) / FRAME_RATE
     except KeyError:
         duration = None
-    distance = _calculate_distance_traveled(repvars)
+    distance = distance_traveled(repvars)
     flag_frame = _find_flag_frame(repvars)
     # Use gameplay duration (up to flag hit) for speed calculation
     gameplay_duration = (flag_frame + 1) / FRAME_RATE if flag_frame is not None else duration
     average_speed = None
     if distance is not None and gameplay_duration is not None and gameplay_duration > 0:
         average_speed = distance / gameplay_duration
-    lives_start = _safe_get_first(repvars, "lives")
-    lives_final = _safe_get_last(repvars, "lives")
-    lives_lost = None
-    if lives_start is not None and lives_final is not None:
-        lives_lost = lives_start - lives_final
+    lives = repvars.get("lives")
+    counts = {field: count_rows(events, *names) for field, names in SUMMARY_COUNTS.items()}
+    bricks = counts.pop("BricksSmashed")    # written after StarsCollected
     return {
         "ScoreGained": _safe_diff(repvars, "score"),
-        "LivesLost": lives_lost,
-        "HitsTaken": hits_taken(events),
-        "EnemiesDefeated": count_kills(repvars),
-        "CoinsCollected": _safe_diff(repvars, "coins"),
-        "PowerupsCollected": count_powerups_collected(repvars),
+        "LivesLost": lives_lost(lives) if lives else None,
+        **counts,
         "StarsCollected": count_star_power_activations(repvars),
-        "BricksSmashed": bricks_smashed(events),
+        "BricksSmashed": bricks,
         "DistanceTraveled": distance,
         "AverageSpeed": round(average_speed, 2) if average_speed else None,
         "FinalTimer": _get_final_timer(repvars),
-        "FinalForm": _get_final_powerup_state(repvars),
+        "FinalForm": final_form(events),
     }
 
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Dict, List
 
-from videogames_utils.events.ram import Candidate
+from videogames_utils.events.ram import Candidate, candidate_array
 
 
 # --- Super Mario All-Stars, SMB1 (SNES) --------------------------------------------
@@ -33,7 +33,18 @@ from videogames_utils.events.ram import Candidate
 # Addresses are written the way the existing entries are: as offsets in the 8 KB block
 # at 0 that the core exposes as a mirror of $7E0000-$7E1FFF.
 
+# Contact markers and bounding boxes observed in the replay audit.
+MISC_BOX_START = 13
 SMAS_CANDIDATES: List[Candidate] = [
+    *candidate_array("piranha_rest_y", 0x43d, 10, "|u1", "PiranhaPlantDownYPos",
+                     "lower stop, meaningful only while this slot holds a live plant"),
+    *candidate_array("fireball_state", 0x33, 2, "|u1", "Fireball_State",
+                     "0x80 on the first frame of an explosion"),
+    *candidate_array("hit_enemy", 0x481, 10, "|u1", "Enemy_CollisionBits"),
+    *candidate_array("hit_misc", 0x6be, 9, "|u1", "Misc_CollisionFlag"),
+    *candidate_array("hit_misc_state", 0x39, 9, "|u1", "Misc_State"),
+    *[Candidate(f"hit_box_{i}", 0xf9c + 2 * i, "<u2", f"BoundingBoxWord[{i}]")
+      for i in range(2 * (MISC_BOX_START + 9))],
     Candidate("player_status", 0x0756, "|u1", "PlayerStatus",
               "0 small, 1 super, 2 fire; changes on the frame the engine enters 9/12 "
               "(grow / fire flower) or 10 (injury). Replaces 'player_powerup'"),
@@ -49,6 +60,35 @@ SMAS_CANDIDATES: List[Candidate] = [
     Candidate("jump_airborne", 0x0028, "|u1", "Player_State",
               "0 on the ground, 1 jumping, 2 falling, 3 flagpole slide; same name as "
               "the NES variable. Lets BlockSmashed require the player to be airborne"),
+    # The object tables have one entry per slot: slots 0-8 hold enemies, slot 9 is the
+    # one the game keeps for the power-up. The shipped table stopped at slot 7. Each
+    # address was read on every frame of every recording and compared with the picture
+    # (boxes drawn at the positions sit on the objects).
+    *candidate_array("sprite_onscreen_flag", 0x0010, 10, "|u1", "Enemy_Flag",
+                     "slot in use (not a visibility flag); 8 and 9 added", first=8),
+    *candidate_array("sprite_number", 0x001C, 10, "|u1", "Enemy_ID",
+                     "object id per slot; 8 and 9 added", first=8),
+    *candidate_array("sprite_state", 0x0029, 10, "|u1", "Enemy_State",
+                     "object state per slot; 8 and 9 added", first=8),
+    *candidate_array("sprite_pageloc", 0x0079, 10, "|u1", "Enemy_PageLoc",
+                     "page (256 px) of the object's X position in the level"),
+    *candidate_array("sprite_x", 0x021A, 10, "|u1", "Enemy_X_Position",
+                     "X position within the page; the column on screen is "
+                     "256 * page + x - (256 * scroll_x_high + scroll_x_low)"),
+    *candidate_array("sprite_y", 0x0238, 10, "|u1", "Enemy_Y_Position",
+                     "Y position within the vertical page"),
+    *candidate_array("sprite_y_high", 0x00BC, 10, "|u1", "Enemy_Y_HighPos",
+                     "vertical page: 1 is the picture, 0 above it, 2 and more below"),
+    Candidate("player_x_posLo", 0x0219, "|u1", "Player_X_Position",
+              "X position of the player within the page (the page is 'player_x_high'); "
+              "same name as the NES variable. The shipped 'player_x_low' ($5E) is not "
+              "a position"),
+    Candidate("player_y_screen", 0x00BB, "|u1", "Player_Y_HighPos",
+              "vertical page of the player: 1 in the picture, 0 above, 2 and more "
+              "below; same name as the NES variable"),
+    Candidate("player_y_pos", 0x0237, "|u1", "Player_Y_Position",
+              "Y position of the player within the vertical page; same name as the "
+              "NES variable"),
 ]
 
 
@@ -65,7 +105,7 @@ SMAS_CANDIDATES: List[Candidate] = [
 #: empirically against mariostars replays: 13=PiranhaPlant, 6=Goomba, 2=BuzzyBeetle,
 #: 0=GreenKoopa, 14=GreenParatroopa, 48=FlagpoleFlag, 49=StarFlag).
 SMB1_ENEMY_IDS: Dict[int, str] = {
-    0x00: "GreenKoopa", 0x01: "Unknown0x01", 0x02: "BuzzyBeetle", 0x03: "RedKoopa",
+    0x00: "GreenKoopa", 0x01: "RedKoopa", 0x02: "BuzzyBeetle", 0x03: "RedKoopa",
     0x04: "Unknown0x04", 0x05: "HammerBro", 0x06: "Goomba", 0x07: "Blooper",
     0x08: "BulletBill", 0x09: "Unknown0x09", 0x0A: "GreyCheepCheep",
     0x0B: "RedCheepCheep", 0x0C: "Podoboo", 0x0D: "PiranhaPlant",
@@ -101,13 +141,10 @@ SMB1_SPAWNER_IDS = frozenset({0x17, 0x18, 0x34})
 #: The two ids a Bullet Bill can occupy: 0x08 when spawned by a frenzy and 0x33 when
 #: fired from a cannon. Both are the same object -- measured over 120 mario replays,
 #: runs of either id move at a median 1.5 px/frame, and 0x33 accounts for the large
-#: majority (331 flying runs vs 90 for 0x08; on mariostars 283 vs 43). 0x33 was
-#: previously classed as a spawner, which discarded most of the Bullet Bills in both
-#: datasets outright.
+#: majority (331 flying runs vs 90 for 0x08; on mariostars 283 vs 43).
 #:
-#: The id is shared with the stationary cannon object, which sits in a slot without
-#: moving. Where per-slot X is available (NES) a motion test separates them; see
-#: ``smb1._is_flying_bullet``.
+#: A bullet whose position is the same on every frame of its track gets no row; see
+#: ``generator._is_flying_bullet``.
 SMB1_BULLET_IDS = frozenset({0x08, 0x33})
 
 #: SMB1 ids that are projectiles rather than enemies proper. Bullet Bills are NOT here:
@@ -132,4 +169,13 @@ MISLABELLED = {
                       "as 82 and 107; use player_status ($0756)",
     "star_power_timer": "($0553) NOT the star timer -- holds constants, never counts "
                         "down; use star_timer ($07AF)",
+    "current_level": "($075F) the world number, from 0: the names of this key and of "
+                     "current_world are swapped",
+    "current_world": "($0760) the area number within the world",
+    "player_screen_number": "($0012) the same byte as sprite_onscreen_flag_2",
+    "player_x_low": "($005E) not the low byte of the player's X; use player_x_posLo "
+                    "($0219)",
+    "sprite_onscreen_flag_{k}": "the slot-in-use flag (Enemy_Flag), not a visibility "
+                                "flag; visibility is read from the positions",
+    "world ": "the key ends with a space",
 }

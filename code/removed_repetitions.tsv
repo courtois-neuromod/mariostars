@@ -1,0 +1,7 @@
+# Repetitions played in runs that were removed from the dataset. They count in IndexGlobal and
+# IndexLevel of the summaries (videogames_utils.replays.removed_repetitions).
+subject	session	run	idx_in_run	level
+sub-05	ses-005	run-04	0	w3l3
+sub-05	ses-005	run-04	1	w8l1
+sub-05	ses-005	run-04	2	w6l2
+sub-05	ses-005	run-04	3	w7l1
